@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Site Tab Grouper",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "同じサイト(ドメイン)のタブを自動でタブグループにまとめます。YouTubeのタブはYouTubeグループへ。手動での移動もそのまま尊重します。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArfZthwpGNsItysd9UB8IicepyPdRGL5XXZZ3O0IIOrsvflIQdJVI+XUdbJe7Iqca1MQSzkU8ZhtqMYf0VPDI5pK42nbrF8QwFbrxm7oVOWhAyKB7Tc4Sh5VP+hnEFlEQkDYXt6PJGR8SmMgzdlflVRfWxsdcKyC8N3xxgajzkwyz0QQkUu1kkuvVQZl3GLZ6S/4uftyFKmezMA5we2vA7/TujjWqD2zntuvWjp3lrDwCXjl5NwDIRq5k4/MFiNfOrO9iiZmukFDibJCUIEffb3lDpue2/3s2K6rapsE+egRlgMrLAaoq8X+ESxhcp4WPrzKwp2t0yBes8XfFsX5cnwIDAQAB",
   "update_url": "https://raw.githubusercontent.com/kiwiman0706-beep/TabGrouper/claude/chrome-auto-tab-grouping-004kmj/dist/updates.xml",

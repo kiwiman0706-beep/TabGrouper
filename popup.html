@@ -49,9 +49,21 @@
         </label>
 
         <div class="row column">
-          <span class="row-label">除外するサイト(改行区切り)</span>
-          <textarea id="ignoreDomains" rows="3" placeholder="example.com&#10;news.site.jp"></textarea>
-          <span class="hint">ここに書いたドメインはグループ化しません</span>
+          <span class="row-label">対象サイトの絞り込み</span>
+          <div class="subtabs" role="tablist" aria-label="フィルタ方式">
+            <button class="subtab" data-filter="blacklist" role="tab">除外リスト</button>
+            <button class="subtab" data-filter="whitelist" role="tab">許可リスト</button>
+          </div>
+
+          <div class="filter-pane" data-filter-pane="blacklist">
+            <textarea id="ignoreDomains" rows="3" placeholder="example.com&#10;news.site.jp"></textarea>
+            <span class="hint">書いたドメイン<b>以外</b>をまとめます（＝除外リスト）</span>
+          </div>
+
+          <div class="filter-pane" data-filter-pane="whitelist" hidden>
+            <textarea id="allowDomains" rows="3" placeholder="youtube.com&#10;github.com"></textarea>
+            <span class="hint">書いたドメイン<b>だけ</b>まとめます（＝許可リスト）</span>
+          </div>
         </div>
       </div>
 

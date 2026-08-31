@@ -5,7 +5,9 @@ const DEFAULTS = {
   enabled: true,
   minTabs: 1,
   collapseNew: false,
+  filterMode: "blacklist",
   ignoreDomains: [],
+  allowDomains: [],
 };
 
 const MODE_DESC = {
@@ -28,11 +30,15 @@ const els = {
   collapseNew: document.getElementById("collapseNew"),
   minTabs: document.getElementById("minTabs"),
   ignoreDomains: document.getElementById("ignoreDomains"),
+  allowDomains: document.getElementById("allowDomains"),
+  subtabs: Array.from(document.querySelectorAll(".subtab")),
+  filterPanes: Array.from(document.querySelectorAll(".filter-pane")),
   groupNow: document.getElementById("groupNow"),
   status: document.getElementById("status"),
 };
 
 let currentMode = "site";
+let currentFilter = "blacklist";
 
 function flash(message) {
   els.status.textContent = message;
@@ -51,6 +57,12 @@ function applyMode(mode) {
     mode === "site" ? "今すぐ全タブをサイト別に整理" : "今すぐ整理(サイト別モード用)";
 }
 
+function applyFilter(filter) {
+  currentFilter = filter;
+  els.subtabs.forEach((b) => b.classList.toggle("active", b.dataset.filter === filter));
+  els.filterPanes.forEach((p) => (p.hidden = p.dataset.filterPane !== filter));
+}
+
 async function showShortcut() {
   try {
     const cmds = await chrome.commands.getAll();
@@ -64,14 +76,16 @@ async function showShortcut() {
 async function load() {
   const s = await chrome.storage.sync.get(DEFAULTS);
   applyMode(s.mode || "site");
+  applyFilter(s.filterMode || "blacklist");
   els.enabled.checked = s.enabled;
   els.collapseNew.checked = s.collapseNew;
   els.minTabs.value = s.minTabs;
   els.ignoreDomains.value = (s.ignoreDomains || []).join("\n");
+  els.allowDomains.value = (s.allowDomains || []).join("\n");
   showShortcut();
 }
 
-function parseIgnore(text) {
+function parseDomains(text) {
   return text
     .split("\n")
     .map((line) => line.trim().toLowerCase().replace(/^www\./, ""))
@@ -89,7 +103,9 @@ async function save() {
     enabled: els.enabled.checked,
     collapseNew: els.collapseNew.checked,
     minTabs,
-    ignoreDomains: parseIgnore(els.ignoreDomains.value),
+    filterMode: currentFilter,
+    ignoreDomains: parseDomains(els.ignoreDomains.value),
+    allowDomains: parseDomains(els.allowDomains.value),
   });
   flash("保存しました");
 }
@@ -100,10 +116,17 @@ els.modes.forEach((btn) =>
     save();
   })
 );
+els.subtabs.forEach((btn) =>
+  btn.addEventListener("click", () => {
+    applyFilter(btn.dataset.filter);
+    save();
+  })
+);
 els.enabled.addEventListener("change", save);
 els.collapseNew.addEventListener("change", save);
 els.minTabs.addEventListener("change", save);
 els.ignoreDomains.addEventListener("change", save);
+els.allowDomains.addEventListener("change", save);
 
 els.newGroupBtn.addEventListener("click", async () => {
   try {

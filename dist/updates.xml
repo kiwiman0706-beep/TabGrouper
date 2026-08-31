@@ -3,6 +3,6 @@
   <app appid='aapemdfkfembphcbhgffmjmhcohhpafn'>
     <updatecheck
       codebase='https://raw.githubusercontent.com/kiwiman0706-beep/TabGrouper/claude/chrome-auto-tab-grouping-004kmj/dist/site-tab-grouper.crx'
-      version='1.0.0' />
+      version='1.1.0' />
   </app>
 </gupdate>

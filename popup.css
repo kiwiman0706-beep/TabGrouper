@@ -180,6 +180,31 @@ textarea {
 .site-only.hidden,
 .auto-only.hidden { display: none; }
 
+.subtabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.subtab {
+  flex: 1;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.subtab.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-weight: 600;
+}
+.filter-pane[hidden] { display: none; }
+.hint b { color: var(--fg); }
+
 .status {
   min-height: 16px;
   margin: 8px 0 0;

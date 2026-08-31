@@ -11,11 +11,13 @@
 //  - ユーザーが手動で作った/移したグループは尊重し、勝手に触らない。
 
 const DEFAULT_SETTINGS = {
-  mode: "site",         // "site" | "session" | "manual"
-  enabled: true,        // 自動グループ化のON/OFF (manualモードでは無関係)
-  minTabs: 1,           // (siteモード) 何個そろったらグループを作るか
-  collapseNew: false,   // 新規グループを折りたたんだ状態で作るか
-  ignoreDomains: [],    // (siteモード) グループ化から除外するドメイン
+  mode: "site",              // "site" | "session" | "manual"
+  enabled: true,             // 自動グループ化のON/OFF (manualモードでは無関係)
+  minTabs: 1,                // (siteモード) 何個そろったらグループを作るか
+  collapseNew: false,        // 新規グループを折りたたんだ状態で作るか
+  filterMode: "blacklist",   // (siteモード) "blacklist" | "whitelist"
+  ignoreDomains: [],         // blacklist時: ここに書いたドメインはまとめない
+  allowDomains: [],          // whitelist時: ここに書いたドメインだけまとめる
 };
 
 // 検索セッションのグループはタイトルにこの接頭辞を付けて識別する。
@@ -88,6 +90,14 @@ function friendlyName(domain) {
   if (FRIENDLY_NAMES[domain]) return FRIENDLY_NAMES[domain];
   const base = domain.split(".")[0];
   return base.charAt(0).toUpperCase() + base.slice(1);
+}
+
+// siteモードで、このドメインをグループ化してよいか。
+function isDomainAllowed(domain, settings) {
+  if (settings.filterMode === "whitelist") {
+    return (settings.allowDomains || []).includes(domain);
+  }
+  return !(settings.ignoreDomains || []).includes(domain);
 }
 
 function colorForString(s) {
@@ -276,7 +286,7 @@ async function considerTabSite(tabId, settings) {
   if (tab.pinned) return;
 
   const domain = getSiteDomain(tab.url);
-  if (!domain || settings.ignoreDomains.includes(domain)) {
+  if (!domain || !isDomainAllowed(domain, settings)) {
     tabDomain.set(tabId, domain || null);
     return;
   }
@@ -311,7 +321,7 @@ async function groupAllBySite(settings) {
     for (const tab of win.tabs) {
       if (tab.pinned || tab.groupId !== NONE) continue;
       const domain = getSiteDomain(tab.url);
-      if (!domain || settings.ignoreDomains.includes(domain)) continue;
+      if (!domain || !isDomainAllowed(domain, settings)) continue;
       if (!byDomain.has(domain)) byDomain.set(domain, []);
       byDomain.get(domain).push(tab);
     }
