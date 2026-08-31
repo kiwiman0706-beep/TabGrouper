@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="popup.css" />
+  <title>Site Tab Grouper</title>
+</head>
+<body>
+  <header class="app-header">
+    <div class="logo" aria-hidden="true">
+      <span class="bar b1"></span><span class="bar b2"></span><span class="bar b3"></span>
+    </div>
+    <div>
+      <h1>Site Tab Grouper</h1>
+      <p class="subtitle">同じサイトのタブを自動でまとめます</p>
+    </div>
+  </header>
+
+  <main>
+    <label class="row switch-row">
+      <span class="row-label">自動グループ化</span>
+      <input type="checkbox" id="enabled" class="switch" />
+    </label>
+
+    <label class="row switch-row">
+      <span class="row-label">新規グループを折りたたむ</span>
+      <input type="checkbox" id="collapseNew" class="switch" />
+    </label>
+
+    <label class="row">
+      <span class="row-label">グループを作る最小タブ数</span>
+      <input type="number" id="minTabs" min="1" max="20" class="num" />
+    </label>
+
+    <div class="row column">
+      <span class="row-label">除外するサイト(改行区切り)</span>
+      <textarea id="ignoreDomains" rows="3" placeholder="example.com&#10;news.site.jp"></textarea>
+      <span class="hint">ここに書いたドメインはグループ化しません</span>
+    </div>
+
+    <button id="groupNow" class="primary">今すぐ全タブを整理</button>
+    <p id="status" class="status" role="status"></p>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>
