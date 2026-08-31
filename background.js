@@ -1,28 +1,33 @@
 // Site Tab Grouper - background service worker (Manifest V3)
 //
-// 役割:
-//  - 同じサイト(登録可能ドメイン = eTLD+1)のタブを自動でタブグループにまとめる
+// 2つのグループ化モードを持つ:
+//  - "site"    : 同じサイト(登録可能ドメイン = eTLD+1)のタブをまとめる
+//  - "session" : 検索(Google等)の結果から開いた派生タブを、検索ごとにまとめる
+//                (タブの親子関係 openerTabId を辿る)
+//
+// 共通方針:
 //  - グループの識別は「タイトル」で行う。サービスワーカーが休止/再起動しても
-//    状態(タイトル)から復元できるようにするため。
-//  - ユーザーが手動で別グループへ移したタブは尊重し、勝手に戻さない。
+//    タイトルから現在の状態を復元できるようにするため。
+//  - ユーザーが手動で作った/移したグループは尊重し、勝手に触らない。
 
 const DEFAULT_SETTINGS = {
+  mode: "site",         // "site" | "session"
   enabled: true,        // 自動グループ化のON/OFF
-  minTabs: 1,           // 何個そろったらグループを作るか(1で即グループ化)
+  minTabs: 1,           // (siteモード) 何個そろったらグループを作るか
   collapseNew: false,   // 新規グループを折りたたんだ状態で作るか
-  ignoreDomains: [],    // グループ化から除外するドメイン(例: "example.com")
+  ignoreDomains: [],    // (siteモード) グループ化から除外するドメイン
 };
 
-// タブごとの「直前のサイト」。同一タブ内でサイトが変わったときの再配置判定に使う。
-// (メモリ上のみ。失われても安全側=再配置しないだけ)
+// 検索セッションのグループはタイトルにこの接頭辞を付けて識別する。
+const SESSION_PREFIX = "🔍 ";
+
+// タブごとの「直前のサイト」(siteモードの再配置判定に使う)。
 const tabDomain = new Map();
 
-// タブグループの色。ドメインから決定的に選ぶ。
 const GROUP_COLORS = [
   "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", "grey",
 ];
 
-// よく使うサイトの見やすい表示名。無ければドメインから生成する。
 const FRIENDLY_NAMES = {
   "youtube.com": "YouTube",
   "google.com": "Google",
@@ -43,17 +48,16 @@ const FRIENDLY_NAMES = {
   "yahoo.co.jp": "Yahoo! JAPAN",
 };
 
-// 一部の2段階TLD。eTLD+1 を求めるための簡易リスト(公式PSLの代替)。
 const MULTI_PART_TLDS = new Set([
   "co.uk", "org.uk", "gov.uk", "ac.uk", "co.jp", "ne.jp", "or.jp", "go.jp",
   "ac.jp", "ad.jp", "ed.jp", "gr.jp", "lg.jp", "com.au", "net.au", "org.au",
   "co.nz", "co.kr", "com.br", "com.cn", "com.tw", "com.hk", "co.in",
 ]);
 
+const NONE = chrome.tabGroups.TAB_GROUP_ID_NONE;
+
 // ---- ユーティリティ ------------------------------------------------------
 
-// URL からグループ化に使うサイト(登録可能ドメイン)を求める。
-// 対象外(chrome:// や newtab、拡張ページなど)は null を返す。
 function getSiteDomain(url) {
   if (!url) return null;
   let u;
@@ -66,8 +70,6 @@ function getSiteDomain(url) {
 
   let host = u.hostname.toLowerCase();
   if (host.startsWith("www.")) host = host.slice(4);
-
-  // IP アドレスはそのまま扱う。
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host;
 
   const parts = host.split(".");
@@ -75,26 +77,55 @@ function getSiteDomain(url) {
 
   const lastTwo = parts.slice(-2).join(".");
   const lastThree = parts.slice(-3).join(".");
-  // co.jp などは3ラベルを登録単位にする。
   if (MULTI_PART_TLDS.has(lastTwo)) return lastThree;
   return lastTwo;
 }
 
-// グループの表示名(タイトル)。
 function friendlyName(domain) {
   if (FRIENDLY_NAMES[domain]) return FRIENDLY_NAMES[domain];
-  // "example.com" -> "Example"
   const base = domain.split(".")[0];
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-// ドメインから決定的に色を選ぶ。
-function colorForDomain(domain) {
+function colorForString(s) {
   let h = 0;
-  for (let i = 0; i < domain.length; i++) {
-    h = (h * 31 + domain.charCodeAt(i)) >>> 0;
-  }
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return GROUP_COLORS[h % GROUP_COLORS.length];
+}
+
+function truncate(s, n) {
+  s = s.replace(/\s+/g, " ").trim();
+  return s.length > n ? s.slice(0, n - 1) + "…" : s;
+}
+
+// 検索結果ページなら検索語を返す。そうでなければ null。
+function searchQuery(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const host = u.hostname.replace(/^www\./, "").toLowerCase();
+  const path = u.pathname;
+  const q = u.searchParams;
+  const get = (k) => (q.get(k) || "").trim();
+
+  if (/(^|\.)google\.[a-z.]+$/.test(host) && path === "/search") return get("q") || null;
+  if (host === "bing.com" && path === "/search") return get("q") || null;
+  if (host === "duckduckgo.com") return get("q") || null;
+  if (/(^|\.)yahoo\.[a-z.]+$/.test(host) && (path.startsWith("/search") || q.has("p")))
+    return get("p") || get("q") || null;
+  if (host === "search.brave.com" && path === "/search") return get("q") || null;
+  if (host === "ecosia.org") return get("q") || null;
+  if (host === "startpage.com") return get("query") || get("q") || null;
+  if (host === "baidu.com") return get("wd") || get("word") || null;
+  return null;
+}
+
+function sessionTitle(query) {
+  return SESSION_PREFIX + truncate(query, 28);
 }
 
 async function getSettings() {
@@ -102,78 +133,56 @@ async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...stored };
 }
 
-// ---- 直列化: 同時に複数タブが読み込まれてもグループ作成が競合しないように ----
+// ---- 直列化: グループ作成の競合を防ぐ ------------------------------------
 let queue = Promise.resolve();
 function serialize(task) {
   queue = queue.then(task).catch((e) => console.error("[TabGrouper]", e));
   return queue;
 }
 
-// 指定ウィンドウ内で、指定サイトの自動グループを探す(タイトル一致)。無ければ null。
-async function findGroupForDomain(windowId, domain) {
-  const title = friendlyName(domain);
+// ==========================================================================
+//  site モード
+// ==========================================================================
+
+async function findGroupByTitle(windowId, title) {
   const groups = await chrome.tabGroups.query({ windowId });
   return groups.find((g) => g.title === title) || null;
 }
 
-// あるグループのタイトルが「自動生成された見た目」かどうかの判定に使う。
-// = そのタイトルが、いずれかのサイトの friendlyName と一致するか。
-// (ユーザーが独自に名付けたグループを誤って触らないための保護)
-function looksLikeAutoTitle(title, domainHint) {
-  if (!title) return false;
-  if (domainHint && title === friendlyName(domainHint)) return true;
-  // 既知の表示名か、"Xxxx" 形式(ドメイン先頭ラベル由来)を許容。
-  const known = Object.values(FRIENDLY_NAMES).includes(title);
-  const derived = /^[A-Z0-9][\w .!()-]*$/.test(title);
-  return known || derived;
-}
-
-// タブを、指定サイトのグループへ入れる(無ければ作る)。
 async function assignTabToDomainGroup(tab, domain, settings) {
   const windowId = tab.windowId;
-  const existing = await findGroupForDomain(windowId, domain);
+  const existing = await findGroupByTitle(windowId, friendlyName(domain));
 
   if (existing) {
     await chrome.tabs.group({ groupId: existing.id, tabIds: tab.id });
     return existing.id;
   }
 
-  // 新規グループを作る場合は minTabs を尊重する。
-  // 同ウィンドウ内の「同サイト かつ 未グループ」なタブを集める。
   const winTabs = await chrome.tabs.query({ windowId });
   const candidates = winTabs.filter(
-    (t) => t.groupId === chrome.tabGroups.TAB_GROUP_ID_NONE &&
-           getSiteDomain(t.url) === domain
+    (t) => t.groupId === NONE && getSiteDomain(t.url) === domain
   );
-  // 呼び出し元のタブは必ず含める。
   if (!candidates.some((t) => t.id === tab.id)) candidates.push(tab);
-
-  if (candidates.length < settings.minTabs) {
-    return null; // まだ数がそろっていない。待つ。
-  }
+  if (candidates.length < settings.minTabs) return null;
 
   const tabIds = candidates.map((t) => t.id);
   const groupId = await chrome.tabs.group({ createProperties: { windowId }, tabIds });
   await chrome.tabGroups.update(groupId, {
     title: friendlyName(domain),
-    color: colorForDomain(domain),
+    color: colorForString(domain),
     collapsed: settings.collapseNew,
   });
   return groupId;
 }
 
-// タブ1つを見て、必要ならグループ化/再配置する。
-async function considerTab(tabId) {
-  const settings = await getSettings();
-  if (!settings.enabled) return;
-
+async function considerTabSite(tabId, settings) {
   let tab;
   try {
     tab = await chrome.tabs.get(tabId);
   } catch {
-    return; // 既に閉じられた
+    return;
   }
-  if (tab.pinned) return; // 固定タブは触らない
+  if (tab.pinned) return;
 
   const domain = getSiteDomain(tab.url);
   if (!domain || settings.ignoreDomains.includes(domain)) {
@@ -184,13 +193,11 @@ async function considerTab(tabId) {
   const prevDomain = tabDomain.get(tabId);
   tabDomain.set(tabId, domain);
 
-  // 未グループ -> グループへ入れる
-  if (tab.groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) {
+  if (tab.groupId === NONE) {
     await assignTabToDomainGroup(tab, domain, settings);
     return;
   }
 
-  // 既にグループ内。今のグループが正しいサイトなら何もしない。
   let group;
   try {
     group = await chrome.tabGroups.get(tab.groupId);
@@ -199,35 +206,26 @@ async function considerTab(tabId) {
   }
   if (group.title === friendlyName(domain)) return;
 
-  // サイトが変わったタブの再配置は、以下を両方満たすときだけ行う:
-  //  1) 直前のサイトが分かっていて、今のグループがその自動グループである
-  //  2) つまり「自分が入れた」グループから、タブがよそのサイトへ移動した場合
-  // それ以外(ユーザーが手動で入れたグループ)は尊重して触らない。
-  const wasOurGroup =
-    prevDomain && group.title === friendlyName(prevDomain);
-  if (wasOurGroup && looksLikeAutoTitle(group.title, prevDomain)) {
-    await assignTabToDomainGroup(tab, domain, settings);
-  }
+  // 自分が入れたグループ(直前サイトのタイトル)から別サイトへ移動した場合のみ再配置。
+  const wasOurGroup = prevDomain && group.title === friendlyName(prevDomain);
+  if (wasOurGroup) await assignTabToDomainGroup(tab, domain, settings);
 }
 
-// 全タブを走査してまとめてグループ化する(ポップアップの「今すぐ整理」用)。
-async function groupAll() {
-  const settings = await getSettings();
+// 既存タブをまとめてサイト別に整理(ポップアップの「今すぐ整理」用)。
+async function groupAllBySite(settings) {
   const windows = await chrome.windows.getAll({ populate: true });
   for (const win of windows) {
     if (win.type !== "normal") continue;
-    // ドメインごとに未グループのタブをまとめる
     const byDomain = new Map();
     for (const tab of win.tabs) {
-      if (tab.pinned) continue;
-      if (tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) continue;
+      if (tab.pinned || tab.groupId !== NONE) continue;
       const domain = getSiteDomain(tab.url);
       if (!domain || settings.ignoreDomains.includes(domain)) continue;
       if (!byDomain.has(domain)) byDomain.set(domain, []);
       byDomain.get(domain).push(tab);
     }
     for (const [domain, tabs] of byDomain) {
-      const existing = await findGroupForDomain(win.id, domain);
+      const existing = await findGroupByTitle(win.id, friendlyName(domain));
       if (!existing && tabs.length < settings.minTabs) continue;
       const tabIds = tabs.map((t) => t.id);
       if (existing) {
@@ -239,7 +237,7 @@ async function groupAll() {
         });
         await chrome.tabGroups.update(groupId, {
           title: friendlyName(domain),
-          color: colorForDomain(domain),
+          color: colorForString(domain),
           collapsed: settings.collapseNew,
         });
       }
@@ -248,41 +246,122 @@ async function groupAll() {
   }
 }
 
-// 空になったグループを片付ける(タブが手動で全部抜けたときなど)。
-// Chrome は空グループを自動で消すので基本不要だが、保険として何もしない。
+// ==========================================================================
+//  session モード (検索セッション別)
+// ==========================================================================
 
-// ---- イベント登録 --------------------------------------------------------
+// 指定の検索語のセッショングループへタブを入れる(無ければ作る)。
+async function ensureSessionGroup(windowId, query, tabIds, settings) {
+  const title = sessionTitle(query);
+  const existing = await findGroupByTitle(windowId, title);
+  if (existing) {
+    await chrome.tabs.group({ groupId: existing.id, tabIds });
+    return existing.id;
+  }
+  const groupId = await chrome.tabs.group({ createProperties: { windowId }, tabIds });
+  await chrome.tabGroups.update(groupId, {
+    title,
+    color: colorForString(query),
+    collapsed: settings.collapseNew,
+  });
+  return groupId;
+}
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  // URL が変わった、または読み込み完了時に判定する。
+// 新しく開かれた(または未グループの)タブを、親タブの系譜に従って振り分ける。
+async function considerTabSession(tabId, settings) {
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch {
+    return;
+  }
+  if (tab.pinned) return;
+  if (tab.groupId !== NONE) return; // 既にどこかのグループにいる → 尊重
+  if (tab.openerTabId == null) return; // 親がいない = 検索派生ではない
+
+  let opener;
+  try {
+    opener = await chrome.tabs.get(tab.openerTabId);
+  } catch {
+    return;
+  }
+
+  // 親が既にグループにいる場合
+  if (opener.groupId !== NONE) {
+    let og;
+    try {
+      og = await chrome.tabGroups.get(opener.groupId);
+    } catch {
+      return;
+    }
+    // セッショングループ以外(ユーザーが作ったグループ等)は触らない。
+    if (!og.title || !og.title.startsWith(SESSION_PREFIX)) return;
+
+    const q = searchQuery(opener.url);
+    if (q && og.title !== sessionTitle(q)) {
+      // 親の検索タブが「別の検索」に変わっている → 新しいセッションへ。
+      const ids = opener.windowId === tab.windowId ? [opener.id, tab.id] : [tab.id];
+      await ensureSessionGroup(tab.windowId, q, ids, settings);
+    } else {
+      // 同じセッションを継承。
+      await chrome.tabs.group({ groupId: og.id, tabIds: tab.id });
+    }
+    return;
+  }
+
+  // 親が未グループ。親が検索結果ページなら、その検索のセッションを作る。
+  const q = searchQuery(opener.url);
+  if (!q) return;
+  const ids =
+    !opener.pinned && opener.windowId === tab.windowId
+      ? [opener.id, tab.id]
+      : [tab.id];
+  await ensureSessionGroup(tab.windowId, q, ids, settings);
+}
+
+// ==========================================================================
+//  イベントのディスパッチ
+// ==========================================================================
+
+async function onTabActivity(tabId) {
+  const settings = await getSettings();
+  if (!settings.enabled) return;
+  if (settings.mode === "session") return considerTabSession(tabId, settings);
+  return considerTabSite(tabId, settings);
+}
+
+chrome.tabs.onCreated.addListener((tab) => {
+  if (tab.id != null) serialize(() => onTabActivity(tab.id));
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.url || changeInfo.status === "complete") {
-    serialize(() => considerTab(tabId));
+    serialize(() => onTabActivity(tabId));
   }
 });
 
-chrome.tabs.onCreated.addListener((tab) => {
-  if (tab.id != null) serialize(() => considerTab(tab.id));
-});
-
-// 別ウィンドウへドラッグされた等。新しいウィンドウのコンテキストで再判定。
 chrome.tabs.onAttached.addListener((tabId) => {
-  serialize(() => considerTab(tabId));
+  serialize(() => onTabActivity(tabId));
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabDomain.delete(tabId);
 });
 
-// ポップアップからのメッセージ。
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "groupAll") {
-    serialize(() => groupAll()).then(() => sendResponse({ ok: true }));
-    return true; // 非同期応答
+    serialize(async () => {
+      const settings = await getSettings();
+      await groupAllBySite(settings);
+    }).then(() => sendResponse({ ok: true }));
+    return true;
   }
   return false;
 });
 
-// インストール時に既定値を用意し、既存タブを整理する。
 chrome.runtime.onInstalled.addListener(() => {
-  serialize(() => groupAll());
+  serialize(async () => {
+    const settings = await getSettings();
+    if (settings.mode === "site") await groupAllBySite(settings);
+  });
 });
