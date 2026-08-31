@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>
+  <app appid='aapemdfkfembphcbhgffmjmhcohhpafn'>
+    <updatecheck
+      codebase='https://raw.githubusercontent.com/kiwiman0706-beep/TabGrouper/claude/chrome-auto-tab-grouping-004kmj/dist/site-tab-grouper.crx'
+      version='1.0.0' />
+  </app>
+</gupdate>
