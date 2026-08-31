@@ -161,8 +161,24 @@ textarea {
 }
 .primary:active { transform: translateY(1px); }
 .primary:disabled { opacity: .5; cursor: default; }
+.primary.alt {
+  margin-top: 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+@media (prefers-color-scheme: dark) {
+  .primary.alt { color: #cfe0ff; }
+}
 
-.site-only.hidden { display: none; }
+.shortcut-hint {
+  text-align: center;
+  margin: 7px 0 4px;
+}
+.shortcut-hint b { color: var(--fg); }
+.shortcut-hint a { color: var(--accent); margin-left: 6px; }
+
+.site-only.hidden,
+.auto-only.hidden { display: none; }
 
 .status {
   min-height: 16px;

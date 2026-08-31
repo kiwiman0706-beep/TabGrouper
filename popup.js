@@ -1,4 +1,4 @@
-// ポップアップ: 設定の読み書き、モード切り替え、「今すぐ整理」ボタン。
+// ポップアップ: 設定の読み書き、モード切り替え、各アクション。
 
 const DEFAULTS = {
   mode: "site",
@@ -11,13 +11,19 @@ const DEFAULTS = {
 const MODE_DESC = {
   site: "同じサイト(ドメイン)のタブを1つのグループにまとめます。YouTubeのタブはYouTubeグループへ。",
   session:
-    "検索(Google等)の結果から開いたページを、その検索ごとにまとめます。新しいタブを開くたびに自動で振り分けるので、検索を繰り返しても入り乱れません。",
+    "検索(Google等)の結果から開いたページを、その検索ごとに自動でまとめます。検索を繰り返しても入り乱れません。",
+  manual:
+    "自動ではまとめません。下のボタン(またはショートカット)で「新しいグループ付きの新規タブ」を開き、そこから開いたタブがそのグループにまとまります。",
 };
 
 const els = {
   modes: Array.from(document.querySelectorAll(".mode")),
   modeDesc: document.getElementById("modeDesc"),
+  autoOnly: document.querySelector(".auto-only"),
   siteOnly: document.querySelector(".site-only"),
+  newGroupBtn: document.getElementById("newGroupBtn"),
+  shortcut: document.getElementById("shortcut"),
+  editShortcut: document.getElementById("editShortcut"),
   enabled: document.getElementById("enabled"),
   collapseNew: document.getElementById("collapseNew"),
   minTabs: document.getElementById("minTabs"),
@@ -38,13 +44,20 @@ function applyMode(mode) {
   currentMode = mode;
   els.modes.forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
   els.modeDesc.textContent = MODE_DESC[mode];
+  els.autoOnly.classList.toggle("hidden", mode === "manual");
   els.siteOnly.classList.toggle("hidden", mode !== "site");
-  if (mode === "site") {
-    els.groupNow.disabled = false;
-    els.groupNow.textContent = "今すぐ全タブをサイト別に整理";
-  } else {
-    els.groupNow.disabled = true;
-    els.groupNow.textContent = "新しいタブを開くと自動でまとまります";
+  els.groupNow.disabled = mode !== "site";
+  els.groupNow.textContent =
+    mode === "site" ? "今すぐ全タブをサイト別に整理" : "今すぐ整理(サイト別モード用)";
+}
+
+async function showShortcut() {
+  try {
+    const cmds = await chrome.commands.getAll();
+    const c = cmds.find((x) => x.name === "open-tab-in-new-group");
+    els.shortcut.textContent = c && c.shortcut ? c.shortcut : "未設定";
+  } catch {
+    els.shortcut.textContent = "未設定";
   }
 }
 
@@ -55,6 +68,7 @@ async function load() {
   els.collapseNew.checked = s.collapseNew;
   els.minTabs.value = s.minTabs;
   els.ignoreDomains.value = (s.ignoreDomains || []).join("\n");
+  showShortcut();
 }
 
 function parseIgnore(text) {
@@ -90,6 +104,21 @@ els.enabled.addEventListener("change", save);
 els.collapseNew.addEventListener("change", save);
 els.minTabs.addEventListener("change", save);
 els.ignoreDomains.addEventListener("change", save);
+
+els.newGroupBtn.addEventListener("click", async () => {
+  try {
+    await chrome.runtime.sendMessage({ type: "newGroupTab" });
+    window.close();
+  } catch {
+    flash("エラーが発生しました");
+  }
+});
+
+els.editShortcut.addEventListener("click", (e) => {
+  e.preventDefault();
+  chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+  window.close();
+});
 
 els.groupNow.addEventListener("click", async () => {
   if (els.groupNow.disabled) return;

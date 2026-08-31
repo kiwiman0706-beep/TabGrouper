@@ -7,6 +7,12 @@
   "background": {
     "service_worker": "background.js"
   },
+  "commands": {
+    "open-tab-in-new-group": {
+      "suggested_key": { "default": "Ctrl+Shift+Y", "mac": "Command+Shift+Y" },
+      "description": "新しいグループで新しいタブを開く"
+    }
+  },
   "action": {
     "default_popup": "popup.html",
     "default_title": "Site Tab Grouper",

@@ -11,8 +11,8 @@
 //  - ユーザーが手動で作った/移したグループは尊重し、勝手に触らない。
 
 const DEFAULT_SETTINGS = {
-  mode: "site",         // "site" | "session"
-  enabled: true,        // 自動グループ化のON/OFF
+  mode: "site",         // "site" | "session" | "manual"
+  enabled: true,        // 自動グループ化のON/OFF (manualモードでは無関係)
   minTabs: 1,           // (siteモード) 何個そろったらグループを作るか
   collapseNew: false,   // 新規グループを折りたたんだ状態で作るか
   ignoreDomains: [],    // (siteモード) グループ化から除外するドメイン
@@ -20,6 +20,9 @@ const DEFAULT_SETTINGS = {
 
 // 検索セッションのグループはタイトルにこの接頭辞を付けて識別する。
 const SESSION_PREFIX = "🔍 ";
+
+// 手動コマンドで作ったグループの初期タイトル。
+const MANUAL_GROUP_TITLE = "新しいグループ";
 
 // タブごとの「直前のサイト」(siteモードの再配置判定に使う)。
 const tabDomain = new Map();
@@ -138,6 +141,94 @@ let queue = Promise.resolve();
 function serialize(task) {
   queue = queue.then(task).catch((e) => console.error("[TabGrouper]", e));
   return queue;
+}
+
+// ==========================================================================
+//  手動グループ (どのモードでも有効)
+//
+//  ショートカット/ボタンで「新しいグループ付きの新規タブ」を開く。
+//  そのグループ内のタブから開いた派生タブは、同じグループに継承される。
+//  グループIDは storage.session に記録する(SW再起動に耐え、ブラウザ終了で消える)。
+// ==========================================================================
+
+async function getManualGroups() {
+  const { manualGroups = [] } = await chrome.storage.session.get("manualGroups");
+  return new Set(manualGroups);
+}
+async function addManualGroup(id) {
+  const s = await getManualGroups();
+  s.add(id);
+  await chrome.storage.session.set({ manualGroups: [...s] });
+}
+async function removeManualGroup(id) {
+  const s = await getManualGroups();
+  if (s.delete(id)) await chrome.storage.session.set({ manualGroups: [...s] });
+}
+
+// 新しいグループを1つ作り、その中に新規タブを開いてアクティブにする。
+async function openTabInNewGroup() {
+  const settings = await getSettings();
+  const tab = await chrome.tabs.create({ active: true });
+  const groups = await getManualGroups();
+  const groupId = await chrome.tabs.group({
+    createProperties: { windowId: tab.windowId },
+    tabIds: tab.id,
+  });
+  await chrome.tabGroups.update(groupId, {
+    title: MANUAL_GROUP_TITLE,
+    color: GROUP_COLORS[groups.size % GROUP_COLORS.length],
+    collapsed: false,
+  });
+  await addManualGroup(groupId);
+}
+
+// 親タブが手動グループにいるなら、その系譜として同じグループへ入れる。
+async function inheritManualLineage(tabId) {
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch {
+    return false;
+  }
+  if (tab.pinned || tab.groupId !== NONE || tab.openerTabId == null) return false;
+
+  let opener;
+  try {
+    opener = await chrome.tabs.get(tab.openerTabId);
+  } catch {
+    return false;
+  }
+  if (opener.groupId === NONE) return false;
+  const manual = await getManualGroups();
+  if (!manual.has(opener.groupId)) return false;
+
+  await chrome.tabs.group({ groupId: opener.groupId, tabIds: tab.id });
+  return true;
+}
+
+// 手動グループ内で検索したら、まだ初期名のままのグループ名を検索語に付け替える。
+async function maybeRenameManualGroup(tabId) {
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch {
+    return;
+  }
+  if (tab.groupId === NONE) return;
+  const manual = await getManualGroups();
+  if (!manual.has(tab.groupId)) return;
+
+  const q = searchQuery(tab.url);
+  if (!q) return;
+  let g;
+  try {
+    g = await chrome.tabGroups.get(tab.groupId);
+  } catch {
+    return;
+  }
+  if (g.title === MANUAL_GROUP_TITLE || g.title === "") {
+    await chrome.tabGroups.update(tab.groupId, { title: truncate(q, 28) });
+  }
 }
 
 // ==========================================================================
@@ -324,10 +415,15 @@ async function considerTabSession(tabId, settings) {
 // ==========================================================================
 
 async function onTabActivity(tabId) {
+  // 手動グループの処理はモードに関係なく最優先で行う。
+  await maybeRenameManualGroup(tabId);
+  if (await inheritManualLineage(tabId)) return;
+
   const settings = await getSettings();
   if (!settings.enabled) return;
   if (settings.mode === "session") return considerTabSession(tabId, settings);
-  return considerTabSite(tabId, settings);
+  if (settings.mode === "site") return considerTabSite(tabId, settings);
+  // manual モード: 自動グループ化はしない。
 }
 
 chrome.tabs.onCreated.addListener((tab) => {
@@ -348,12 +444,26 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   tabDomain.delete(tabId);
 });
 
+// 手動グループが空になって消えたら記録から外す。
+chrome.tabGroups.onRemoved.addListener((group) => {
+  serialize(() => removeManualGroup(group.id));
+});
+
+// ショートカット: 新しいグループでタブを開く。
+chrome.commands.onCommand.addListener((command) => {
+  if (command === "open-tab-in-new-group") serialize(openTabInNewGroup);
+});
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "groupAll") {
     serialize(async () => {
       const settings = await getSettings();
       await groupAllBySite(settings);
     }).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg?.type === "newGroupTab") {
+    serialize(openTabInNewGroup).then(() => sendResponse({ ok: true }));
     return true;
   }
   return false;
